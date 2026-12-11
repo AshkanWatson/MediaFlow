@@ -6,6 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py ./
 COPY core ./core
+RUN mkdir -p /work && chown mediaflow:mediaflow /work && chmod 700 /work
 USER mediaflow
 ENV MEDIAFLOW_WORK_DIR=/work
 VOLUME /work
