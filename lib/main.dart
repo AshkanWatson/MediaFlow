@@ -277,7 +277,6 @@ class _HomePageState extends State<HomePage> {
         await _analyzeYouTube(url);
       } else {
         // Attempt initial scrape just to get title/thumb
-        String? thumbUrl;
         String title = 'External Media';
         
         try {
