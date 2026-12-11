@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MediaFlow
+Comment=Cross-platform media downloader for videos and images
+Exec=mediaflow
+Icon=mediaflow
+Categories=AudioVideo;Network;
+Terminal=false
