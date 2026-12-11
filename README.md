@@ -1,5 +1,6 @@
 # 🌊 MediaFlow
 
+[![CI](https://img.shields.io/github/actions/workflow/status/AshkanWatson/MediaFlow/ci.yml?branch=main&style=flat-square&label=CI&color=black)](https://github.com/AshkanWatson/MediaFlow/actions/workflows/ci.yml)
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC%20BY--NC%204.0-black.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 [![Contributors](https://img.shields.io/github/contributors/AshkanWatson/MediaFlow?style=flat-square&color=black)](https://github.com/AshkanWatson/MediaFlow/graphs/contributors)
 [![Downloads](https://img.shields.io/github/downloads/AshkanWatson/MediaFlow/total?style=flat-square&label=Downloads&color=black)](https://github.com/AshkanWatson/MediaFlow/releases)
@@ -41,7 +42,9 @@ Get the **latest release** for your platform from our [Releases Page](https://gi
 | **Source Code** | `.zip` | [Download](https://github.com/AshkanWatson/MediaFlow/archive/refs/heads/main.zip) |
 
 > [!TIP]
-> Upload your builds to the **latest GitHub release** with these exact names to make the above links work automatically.
+> These files are built and attached automatically by the [Release workflow](.github/workflows/release.yml)
+> whenever a `vX.Y.Z` tag is pushed — see [Releasing](CONTRIBUTING.md#-releasing-maintainers).
+> Desktop builds are currently **unsigned**: macOS needs right-click → Open the first time, and Windows SmartScreen may warn.
 
 ---
 
