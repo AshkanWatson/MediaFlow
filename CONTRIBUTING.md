@@ -56,6 +56,61 @@ Then open a Pull Request to the main MediaFlow repo.
 - Ensure your code follows Flutter & Python formatting standards.
 - Test your changes before submitting.
 
+## 🤖 Continuous Integration
+
+Every push to `main` and every pull request runs the **CI** workflow:
+
+| Job | What it checks |
+|-----|----------------|
+| Release check | `version:` in `pubspec.yaml` is valid semver, and whether it is already tagged |
+| Flutter | `flutter pub get --enforce-lockfile`, `flutter analyze` (warnings fail), `flutter test` |
+| Backend | `pytest` on Python 3.11 and 3.13, with ffmpeg installed |
+| Docker | backend image builds and answers `/healthz` |
+| Build | Android APK, Windows installer, macOS DMG, Linux AppImage all build |
+
+Run the same checks locally before opening a PR:
+
+```bash
+flutter analyze --no-fatal-infos && flutter test
+cd backend && python -m pytest -q
+```
+
+CI pins Flutter **3.50.0**. If you use another Flutter version, don't commit the `pubspec.lock` changes it makes.
+
+## 🚀 Releasing (maintainers)
+
+1. Bump `version:` in `pubspec.yaml` (e.g. `1.4.0+5` → the release is `v1.4.0`) and merge to `main`.
+2. Tag the merge commit and push the tag:
+
+   ```bash
+   git checkout main && git pull
+   git tag v1.4.0
+   git push origin v1.4.0
+   ```
+
+3. The **Release** workflow checks that the tag matches `pubspec.yaml` and is on `main`, runs all tests,
+   builds every platform, and publishes a GitHub Release with generated notes, `SHA256SUMS.txt`, and the
+   backend image at `ghcr.io/ashkanwatson/mediaflow-backend`.
+   Tags like `v1.4.0-beta.1` are published as **pre-releases**.
+
+To test the whole pipeline without publishing, run **Actions → Release → Run workflow** (dry run).
+
+### Android signing secrets
+
+Without these, release APKs are signed with the debug key (they install, but can't be upgraded by a properly signed build later).
+Add them under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|--------|-------|
+| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 upload-keystore.jks` |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore password |
+| `ANDROID_KEY_ALIAS` | key alias, e.g. `upload` |
+| `ANDROID_KEY_PASSWORD` | key password |
+
+Create a keystore once with
+`keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`,
+and keep it safe. Losing it means users must uninstall to update.
+
 ## ⚖ License & Non-Commercial Rule
 
 By contributing to MediaFlow, you agree that:
