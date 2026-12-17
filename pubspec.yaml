@@ -14,7 +14,7 @@ dependencies:
   google_fonts: ^8.1.0
 
   # Networking
-  http: ^1.1.0
+  http: ^1.7.0
   dio: ^5.3.0
   html: ^0.15.4
 
