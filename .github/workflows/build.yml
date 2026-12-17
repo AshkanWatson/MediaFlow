@@ -1,0 +1,231 @@
+# Reusable build matrix: produces the exact release assets for every platform.
+# Called by ci.yml (as a "release check" on every PR) and by release.yml (to publish).
+#
+# Output artifacts (one per platform, named dist-<platform>):
+#   MediaFlow.apk                     Android (universal APK)
+#   MediaFlow.exe / *-windows-x64.zip Windows installer + portable zip
+#   MediaFlow.dmg                     macOS (unsigned)
+#   MediaFlow.AppImage / *.tar.gz     Linux
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version name, e.g. 1.3.1 (without leading v)
+        type: string
+        required: true
+      retention-days:
+        type: number
+        default: 7
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.50.0"
+  BUILD_NAME: ${{ inputs.version }}
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning title=Android signing::No ANDROID_KEYSTORE_BASE64 secret; APK is signed with the debug key."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          {
+            echo "storeFile=app/upload-keystore.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
+
+      - name: Build APK
+        run: flutter build apk --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Collect
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/MediaFlow.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-android
+          path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Build
+        run: flutter build windows --release --build-name="$env:BUILD_NAME" --build-number="$env:BUILD_NUMBER"
+
+      - name: Bundle the Visual C++ runtime (missing on clean Windows installs)
+        shell: pwsh
+        run: |
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:SystemRoot\System32\$dll" build\windows\x64\runner\Release -ErrorAction Stop
+          }
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "dist\MediaFlow-$env:BUILD_NAME-windows-x64.zip"
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          & $iscc "/DAppVersion=$env:BUILD_NAME" `
+                  "/DSourceDir=$env:GITHUB_WORKSPACE\build\windows\x64\runner\Release" `
+                  "/DOutputDir=$env:GITHUB_WORKSPACE\dist" `
+                  packaging\windows\mediaflow.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-windows
+          path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  macos:
+    name: macOS DMG
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Build
+        run: flutter build macos --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Package DMG
+        run: |
+          mkdir -p dist dmg
+          cp -R build/macos/Build/Products/Release/mediaflow.app dmg/MediaFlow.app
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname MediaFlow -srcfolder dmg -ov -format UDZO dist/MediaFlow.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libstdc++-12-dev libjson-glib-dev file
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Build
+        run: flutter build linux --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Package tarball + AppImage
+        run: |
+          set -euo pipefail
+          BUNDLE=build/linux/x64/release/bundle
+          mkdir -p dist
+          tar -C "$BUNDLE" -czf "dist/MediaFlow-$BUILD_NAME-linux-x64.tar.gz" .
+
+          APPDIR=MediaFlow.AppDir
+          mkdir -p "$APPDIR"
+          cp -r "$BUNDLE"/. "$APPDIR/"
+          cp packaging/linux/mediaflow.desktop "$APPDIR/mediaflow.desktop"
+          cp web/icons/Icon-512.png "$APPDIR/mediaflow.png"
+          ln -sf mediaflow.png "$APPDIR/.DirIcon"
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/mediaflow" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+
+          curl -fsSL -o appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool "$APPDIR" dist/MediaFlow.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux
+          path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
