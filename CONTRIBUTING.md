@@ -97,7 +97,8 @@ To test the whole pipeline without publishing, run **Actions → Release → Run
 
 ### Android signing secrets
 
-Without these, release APKs are signed with the debug key (they install, but can't be upgraded by a properly signed build later).
+Required before the first release: a tag push fails early without them, because debug-signed APKs can't be
+updated from one release to the next. CI and dry-run builds work without them.
 Add them under **Settings → Secrets and variables → Actions**:
 
 | Secret | Value |
