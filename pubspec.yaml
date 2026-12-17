@@ -16,7 +16,7 @@ dependencies:
   # Networking
   http: ^1.1.0
   dio: ^5.3.0
-  html: ^0.15.4
+  html: ^0.15.8
 
   # Media Logic
   youtube_explode_dart: ^3.1.0
