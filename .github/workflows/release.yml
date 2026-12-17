@@ -1,0 +1,152 @@
+# Release pipeline.
+#
+# To publish:  bump `version:` in pubspec.yaml -> merge to main -> push a matching tag:
+#     git tag v1.4.0 && git push origin v1.4.0
+# Tags with a pre-release suffix (v1.4.0-beta.1) become GitHub pre-releases.
+#
+# Run it manually (Actions -> Release -> Run workflow) for a dry run: everything is
+# checked and built, but nothing is published.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Release check
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Tag, version, branch and signing checks
+        id: check
+        env:
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          set -euo pipefail
+          VERSION=$(bash .github/scripts/pubspec-version.sh)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          [[ "$VERSION" == *-* ]] && PRE=true || PRE=false
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            echo "::notice title=Dry run::Manual run on $GITHUB_REF_NAME: building v$VERSION without publishing."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          TAG_VERSION=${GITHUB_REF_NAME#v}
+          if [[ "$TAG_VERSION" != "$VERSION" ]]; then
+            echo "::error title=Version mismatch::Tag $GITHUB_REF_NAME does not match pubspec.yaml version $VERSION. Bump pubspec.yaml or re-tag."
+            exit 1
+          fi
+
+          git fetch origin main --quiet
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error title=Not on main::Tag $GITHUB_REF_NAME points to a commit that is not on main. Merge first, then tag."
+            exit 1
+          fi
+
+          # Without a keystore every runner signs with its own throwaway debug key,
+          # so users could never update from one release to the next.
+          if [[ "$HAS_KEYSTORE" != "true" ]]; then
+            echo "::error title=Android signing not configured::Add the ANDROID_* secrets (see CONTRIBUTING.md), then re-run this job."
+            exit 1
+          fi
+
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Releasing::v$VERSION (prerelease=$PRE)"
+
+  tests:
+    name: Tests
+    needs: verify
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: Build
+    needs: [verify, tests]
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+      retention-days: 30
+    secrets: inherit
+
+  publish:
+    name: Publish GitHub release
+    needs: [verify, build]
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: MediaFlow v${{ needs.verify.outputs.version }}
+          generate_release_notes: true
+          prerelease: ${{ needs.verify.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.verify.outputs.prerelease == 'true' && 'false' || 'true' }}
+          fail_on_unmatched_files: true
+          files: dist/*
+
+  docker:
+    name: Publish backend image (GHCR)
+    needs: [verify, publish]
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/mediaflow-backend
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: backend
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
