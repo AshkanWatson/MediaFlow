@@ -1,0 +1,54 @@
+# Continuous integration: runs on every push to main and every pull request.
+#   1. release-check: pubspec version is valid and tells you if it still needs a bump
+#   2. tests:         Flutter analyze/test, backend pytest, Docker smoke test
+#   3. build:         builds every release asset, so a tag never discovers a broken platform
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    name: Release check
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # need tags
+
+      - name: Read and validate pubspec version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(bash .github/scripts/pubspec-version.sh)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::notice title=Version already released::v$VERSION is already tagged. Bump 'version:' in pubspec.yaml before the next release."
+          else
+            echo "::notice title=Ready to release::v$VERSION is not tagged yet. After merging, push tag v$VERSION to publish it."
+          fi
+
+  tests:
+    name: Tests
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: Build
+    needs: [release-check, tests]
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.release-check.outputs.version }}
+      retention-days: 7
+    # No secrets passed on purpose: CI artifacts are debug-signed test builds.
